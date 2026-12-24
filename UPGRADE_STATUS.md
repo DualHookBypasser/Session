@@ -1,18 +1,13 @@
-# Vault V2 — Premium UI and Media Controls Update
+# Vault V2 — Audio, Playback Speed and Intruder Log Fix
 
-## Added in this revision
-- Fingerprint setting in Settings with biometric availability checks and clear PIN fallback guidance. Existing BiometricPrompt unlock path is retained.
-- Photo viewer supports pinch zoom, pan, and reset zoom; image decoding remains downsampled for large images.
-- Video viewer adds 0.5x, 1x, 1.25x, 1.5x, and 2x playback speed controls on supported Android versions.
-- Video sizing controls: Fit, Fill/crop, Stretch, and immersive Full screen toggle.
-- Trash remains accessible from bottom navigation with restore, per-item permanent deletion, and empty-trash confirmation.
+## Fixes in this revision
+- Video playback explicitly uses Android media audio attributes and restores left/right player volume to 100% when prepared.
+- Playback speed uses the active VideoView MediaPlayer PlaybackParams, retains natural pitch, reports success/failure, and applies the selected speed when playback is prepared.
+- Successful PIN authentication no longer triggers an intruder selfie or creates an `OK` log entry.
+- Intruder selfie logging remains enabled for failed PIN attempts and attempts made during an active lockout.
+- Existing encrypted media format, PIN hash, Android Keystore wrapping, thumbnail encryption, and original per-item Android Save As export flow are unchanged.
 
-## Export and encryption
-- Original per-item Android Save As (`CreateDocument`) export is preserved. It decrypts the selected encrypted item directly into the chosen output stream.
-- No ZIP export flow was added.
-- PIN hashing, AES-CBC media format, Android Keystore wrapping, encrypted thumbnails, and intruder selfie capture were not intentionally changed.
-- Existing encrypted files are not rewritten or migrated.
-
-## Verification status
-- Source-level export flow retained.
-- Gradle build and on-device testing still required. In particular, verify video resizing on multiple aspect ratios and playback speed on the target device.
+## Important test notes
+- Verify device media volume is up and the phone is not routed to a Bluetooth device when testing sound.
+- Playback speed requires Android 6.0+ and codec/device support.
+- Build and test on-device before replacing the installed vault.

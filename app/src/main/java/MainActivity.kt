@@ -403,7 +403,7 @@ class MainActivity : FragmentActivity() {
         if (wait > 0) {
             snap("LOCKED"); toast("Wait ${wait}s"); showLock()
         } else if (hash(entered, unb64("salt")) == prefs.getString("hash", "")) {
-            snap("OK"); prefs.edit().putInt("fails", 0).apply(); unlocked = true; showLog = false; showGrid()
+            prefs.edit().putInt("fails", 0).apply(); unlocked = true; showLog = false; showGrid()
         } else {
             snap("FAILED")
             val fails = prefs.getInt("fails", 0) + 1
@@ -735,7 +735,21 @@ class MainActivity : FragmentActivity() {
                 setOnPreparedListener { player ->
                     preparedPlayer = player
                     player.isLooping = false
-                    if (Build.VERSION.SDK_INT >= 23) player.playbackParams = PlaybackParams().setSpeed(videoSpeed)
+                    // Explicitly request normal movie audio; do not inherit a muted/notification stream.
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        player.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build()
+                        )
+                    }
+                    player.setVolume(1.0f, 1.0f)
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        runCatching {
+                            player.playbackParams = PlaybackParams().setSpeed(videoSpeed).setPitch(1.0f)
+                        }.onFailure { runOnUiThread { toast("Playback speed unavailable for this video") } }
+                    }
                     start()
                     applyVideoResize(this, stage, player.videoWidth, player.videoHeight)
                 }
@@ -858,17 +872,23 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun setVideoSpeed(speed: Float, player: android.media.MediaPlayer?) {
-        videoSpeed = speed
-        if (Build.VERSION.SDK_INT >= 23) runCatching {
-            player?.playbackParams = PlaybackParams().setSpeed(speed)
-        }.onFailure { toast("Playback speed is not supported by this video") }
-        showCurrentViewerAgain()
-    }
-
-    private fun showCurrentViewerAgain() {
-        // Speed is applied to the active player; controls remain visible without reopening or decrypting media.
-        val root = window.decorView.findViewById<View>(android.R.id.content)
-        root.invalidate()
+        if (Build.VERSION.SDK_INT < 23) {
+            toast("Playback speed requires Android 6.0 or newer")
+            return
+        }
+        if (player == null) {
+            videoSpeed = speed
+            toast("Speed selected — it will apply when playback is ready")
+            return
+        }
+        runCatching {
+            // Keep pitch natural while changing playback rate.
+            player.playbackParams = player.playbackParams.setSpeed(speed).setPitch(1.0f)
+            videoSpeed = speed
+            toast("Playback speed: ${speed}×")
+        }.onFailure {
+            toast("This video or device does not support playback speed")
+        }
     }
 
     private fun applyVideoResize(video: VideoView, stage: FrameLayout, width: Int, height: Int) {
