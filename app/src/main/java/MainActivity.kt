@@ -6,6 +6,7 @@ import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -36,18 +37,16 @@ import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import javax.crypto.*
 import javax.crypto.spec.*
 
-private val BG = Color.rgb(10, 13, 19)
-private val SURFACE = Color.rgb(19, 24, 34)
-private val CARD = Color.rgb(27, 34, 47)
-private val CARD_ALT = Color.rgb(35, 43, 58)
-private val ACCENT = Color.rgb(91, 156, 255)
-private val MUTED = Color.rgb(151, 163, 182)
-private val GREEN = Color.rgb(83, 205, 157)
+private val BG = Color.rgb(8, 10, 15)
+private val SURFACE = Color.rgb(17, 20, 29)
+private val CARD = Color.rgb(25, 29, 41)
+private val CARD_ALT = Color.rgb(37, 42, 57)
+private val ACCENT = Color.rgb(143, 115, 255)
+private val MUTED = Color.rgb(151, 160, 179)
+private val GREEN = Color.rgb(100, 211, 177)
 
 class MainActivity : FragmentActivity() {
     private val prefs by lazy { getSharedPreferences("v2", MODE_PRIVATE) }
@@ -68,7 +67,6 @@ class MainActivity : FragmentActivity() {
     private var sortMode = "newest"
     private val selectedFiles = linkedSetOf<String>()
     private var selectionMode = false
-    private var pendingExportNames = emptyList<String>()
     private var backgroundAt = 0L
     private val biometricExecutor by lazy { ContextCompat.getMainExecutor(this) }
 
@@ -92,26 +90,6 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private val zipSaver = registerForActivityResult(CreateDocument("application/zip")) { uri: Uri? ->
-        picking = false
-        val names = pendingExportNames.toList()
-        if (uri != null && names.isNotEmpty()) io.execute {
-            val ok = runCatching {
-                ZipOutputStream(contentResolver.openOutputStream(uri)!!).use { zip ->
-                    names.forEach { name ->
-                        val file = File(dir, name)
-                        if (file.isFile && !name.endsWith(".trash")) {
-                            zip.putNextEntry(ZipEntry(name))
-                            decryptTo(file, zip)
-                            zip.closeEntry()
-                        }
-                    }
-                }
-            }.isSuccess
-            runOnUiThread { toast(if (ok) "Exported ${names.size} files" else "Export failed") }
-        }
-        pendingExportNames = emptyList()
-    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -157,7 +135,7 @@ class MainActivity : FragmentActivity() {
     private fun page() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(BG)
-        setPadding(dp(18), dp(18), dp(18), dp(16))
+        setPadding(dp(20), dp(20), dp(20), dp(18))
     }
 
     private fun label(s: String, size: Float) = TextView(this).apply {
@@ -174,8 +152,21 @@ class MainActivity : FragmentActivity() {
         text = s; textSize = 14f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         setTextColor(Color.WHITE); gravity = Gravity.CENTER
         setPadding(dp(15), dp(13), dp(15), dp(13))
-        val shape = rounded(color, 16)
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(45, 255, 255, 255)), shape, rounded(Color.WHITE, 16))
+        val shape = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                if (color == ACCENT) Color.rgb(153, 128, 255) else color,
+                color
+            )
+        ).apply { cornerRadius = dp(17).toFloat() }
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(48, 255, 255, 255)),
+            shape,
+            rounded(Color.WHITE, 17)
+        )
+        elevation = dp(2).toFloat()
+        letterSpacing = 0.015f
+        minHeight = dp(48)
         isClickable = true; isFocusable = true
         setOnClickListener { animate().scaleX(.97f).scaleY(.97f).setDuration(75).withEndAction {
             animate().scaleX(1f).scaleY(1f).setDuration(90).start(); action()
@@ -187,6 +178,92 @@ class MainActivity : FragmentActivity() {
         setPadding(0, dp(3), 0, dp(3))
     }
 
+
+    private fun eyebrow(s: String) = TextView(this).apply {
+        text = s.uppercase(Locale.ROOT)
+        textSize = 10f
+        letterSpacing = .18f
+        setTextColor(ACCENT)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setPadding(0, dp(3), 0, dp(5))
+    }
+
+    private fun titleText(s: String, size: Float = 28f) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(Color.WHITE)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        letterSpacing = -.025f
+        gravity = Gravity.START
+        setPadding(0, 0, 0, dp(3))
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(SURFACE, 22)
+        setPadding(dp(16), dp(15), dp(16), dp(15))
+        elevation = dp(2).toFloat()
+    }
+
+    private fun sectionLabel(s: String) = TextView(this).apply {
+        text = s; textSize = 14f; setTextColor(Color.WHITE)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setPadding(0, dp(12), 0, dp(8))
+    }
+
+    private fun screenHeader(kicker: String, title: String, subtitle: String = ""): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(5), 0, dp(14))
+            addView(eyebrow(kicker))
+            addView(titleText(title))
+            if (subtitle.isNotBlank()) addView(smallText(subtitle, 13f))
+        }
+    }
+
+    private fun bottomNav(active: String): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(SURFACE, 20)
+            setPadding(dp(5), dp(6), dp(5), dp(6))
+        }
+        fun item(symbol: String, name: String, selected: Boolean, action: () -> Unit) {
+            val v = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = if (selected) rounded(CARD_ALT, 15) else rounded(SURFACE, 15)
+                setPadding(dp(5), dp(7), dp(5), dp(7))
+                isClickable = true; isFocusable = true
+                foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(35,255,255,255)), null, null)
+                addView(TextView(this@MainActivity).apply {
+                    text = symbol; textSize = 19f; gravity = Gravity.CENTER
+                    setTextColor(if (selected) ACCENT else MUTED)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = name; textSize = 9f; gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.WHITE else MUTED)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                })
+                setOnClickListener(action)
+            }
+            bar.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        item("▦", "Vault", active == "vault") { showLog = false; showGrid() }
+        item("◷", "Activity", active == "activity") { showLog = true; showGrid() }
+        item("⌑", "Trash", active == "trash") { showTrash() }
+        item("⚙", "Settings", active == "settings") { showSettings() }
+        return bar
+    }
+
+    private fun addScreenFade(root: View) {
+        root.alpha = 0f
+        root.translationY = dp(8).toFloat()
+        setContentView(root)
+        root.animate().alpha(1f).translationY(0f).setDuration(220).start()
+    }
+
     private fun row(vararg views: View) = LinearLayout(this).apply {
         views.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }) }
     }
@@ -194,30 +271,74 @@ class MainActivity : FragmentActivity() {
     private fun showLock() {
         pin = ""
         val setup = !prefs.contains("hash")
-        val title = if (!setup) "Enter PIN" else if (firstPin.isEmpty()) "Create a 6-digit PIN" else "Repeat your PIN"
-        val dots = label("○  ○  ○  ○  ○  ○", 28f).apply { letterSpacing = .08f }
-        fun refresh() { dots.text = (0 until 6).joinToString("  ") { if (it < pin.length) "●" else "○" }; dots.animate().scaleX(1.06f).scaleY(1.06f).setDuration(70).withEndAction { dots.animate().scaleX(1f).scaleY(1f).setDuration(90).start() }.start() }
-        val root = page().apply { gravity = Gravity.CENTER }
-        root.addView(label("VAULT", 32f))
-        root.addView(smallText("PRIVATE • ENCRYPTED • SECURE"))
-        root.addView(label(title, 16f))
+        val title = if (!setup) "Welcome back" else if (firstPin.isEmpty()) "Create your PIN" else "Confirm your PIN"
+        val dots = TextView(this).apply {
+            text = "○   ○   ○   ○   ○   ○"; textSize = 25f
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            letterSpacing = .08f; setPadding(0, dp(12), 0, dp(14))
+        }
+        fun refresh() {
+            dots.text = (0 until 6).joinToString("   ") { if (it < pin.length) "●" else "○" }
+            dots.animate().scaleX(1.045f).scaleY(1.045f).setDuration(65).withEndAction {
+                dots.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
+            }.start()
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(BG)
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+        }
+        val emblem = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(69, 55, 132), Color.rgb(28, 31, 49))).apply { cornerRadius = dp(28).toFloat() }
+            elevation = dp(8).toFloat()
+            addView(TextView(this@MainActivity).apply {
+                text = "◆"; textSize = 34f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            }, FrameLayout.LayoutParams(dp(82), dp(82)))
+        }
+        root.addView(emblem)
+        root.addView(eyebrow("PRIVATE • ENCRYPTED • PERSONAL").apply { gravity = Gravity.CENTER; setPadding(0, dp(22), 0, dp(7)) })
+        root.addView(titleText(title, 27f).apply { gravity = Gravity.CENTER })
+        root.addView(smallText(if (setup) "Your PIN is the key to your private space." else "Unlock your private collection.", 13f).apply { gravity = Gravity.CENTER })
         root.addView(dots)
-        listOf("123", "456", "789", " 0⌫").forEach { line ->
-            val keys = line.map { c ->
-                pill(c.toString(), if (c == ' ') BG else CARD) {
-                    if (c == '⌫') pin = pin.dropLast(1) else if (c != ' ' && pin.length < 6) pin += c
-                    refresh()
-                    if (pin.length == 6) submit()
+        val keypad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listOf("123", "456", "789", "⌫0·").forEach { line ->
+            val cells = line.map { c ->
+                val shown = when (c) { '⌫' -> "⌫"; '·' -> ""; else -> c.toString() }
+                val key = TextView(this).apply {
+                    text = shown; textSize = if (c.isDigit()) 23f else 18f
+                    gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    background = RippleDrawable(ColorStateList.valueOf(Color.argb(48,255,255,255)),
+                        rounded(if (c == '·') BG else CARD, 19), rounded(Color.WHITE, 19))
+                    isClickable = c != '·'; isFocusable = c != '·'
+                    setOnClickListener {
+                        if (c == '⌫') pin = pin.dropLast(1)
+                        else if (c.isDigit() && pin.length < 6) pin += c
+                        refresh()
+                        if (pin.length == 6) submit()
+                    }
                 }
+                LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                    setMargins(dp(5), dp(5), dp(5), dp(5))
+                }.let { params -> key.layoutParams = params }
+                key
             }
-            root.addView(row(*keys.toTypedArray()))
+            keypad.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                cells.forEach { addView(it, it.layoutParams as LinearLayout.LayoutParams) }
+            })
         }
+        root.addView(keypad, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8); bottomMargin = dp(10)
+        })
         if (!setup && prefs.getBoolean("biometric_enabled", false)) {
-            root.addView(pill("Unlock with fingerprint", ACCENT) { authenticateBiometric() })
+            root.addView(pill("Fingerprint / face unlock", CARD_ALT) { authenticateBiometric() },
+                LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(7) })
         }
-        root.alpha = 0f
-        setContentView(root)
-        root.animate().alpha(1f).setDuration(220).start()
+        addScreenFade(root)
     }
 
     private fun authenticateBiometric() {
@@ -289,81 +410,102 @@ class MainActivity : FragmentActivity() {
     private fun showGrid() {
         viewing = false
         clearTemps()
-        val root = page()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(BG)
+            setPadding(dp(18), dp(17), dp(18), dp(12))
+        }
         val allMedia = dir.listFiles()?.filter { !it.name.endsWith(".trash") && !it.name.startsWith("LOG_") } ?: emptyList()
         val photoCount = allMedia.count { it.extension != "mp4" }
         val videoCount = allMedia.count { it.extension == "mp4" }
         if (selectionMode && selectedFiles.isNotEmpty()) {
-            root.addView(label("${selectedFiles.size} selected", 23f))
+            root.addView(screenHeader("SELECTION MODE", "${selectedFiles.size} selected", "Choose what to do with selected items."))
             root.addView(row(
                 pill("Select all", CARD_ALT) { selectedFiles.clear(); selectedFiles.addAll(allMedia.map { it.name }); showGrid() },
                 pill("Clear", CARD_ALT) { selectedFiles.clear(); selectionMode = false; showGrid() },
-                pill("Delete", Color.rgb(170, 55, 67)) { deleteSelected() }
+                pill("Move to Trash", Color.rgb(160, 54, 72)) { deleteSelected() }
             ))
         } else {
             val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            brand.addView(smallText("YOUR PRIVATE SPACE", 10f))
-            brand.addView(label(if (showLog) "Security activity" else "My Vault", 27f).apply { gravity = Gravity.START; setPadding(0, dp(2), 0, dp(2)) })
+            brand.addView(eyebrow("YOUR PRIVATE SPACE"))
+            brand.addView(titleText(if (showLog) "Activity" else "Vault", 30f))
             top.addView(brand)
-            top.addView(pill("Settings", CARD) { showSettings() }, LinearLayout.LayoutParams(-2, dp(48)))
+            top.addView(TextView(this).apply {
+                text = "◆"; textSize = 19f; gravity = Gravity.CENTER
+                setTextColor(ACCENT); background = rounded(CARD, 16)
+                setPadding(dp(15), dp(12), dp(15), dp(12))
+                setOnClickListener { showSettings() }
+            }, LinearLayout.LayoutParams(dp(50), dp(50)))
             root.addView(top)
-            root.addView(smallText(if (showLog) "Recent authentication events" else "Your memories, protected and encrypted."))
-            root.addView(row(
-                pill("Media", if (!showLog) ACCENT else CARD) { showLog = false; showGrid() },
-                pill("Activity", if (showLog) ACCENT else CARD) { showLog = true; showGrid() },
-                pill("Trash", CARD) { showTrash() }
-            ))
+            root.addView(smallText(if (showLog) "A private record of recent security events." else "Everything you keep here stays yours.", 13f))
             if (!showLog) {
-                val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; background = rounded(SURFACE, 20); setPadding(dp(12), dp(10), dp(12), dp(10)) }
-                fun stat(value: String, caption: String) = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                    addView(label(value, 21f)); addView(smallText(caption, 11f))
+                val hero = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.rgb(49, 39, 91), Color.rgb(24, 29, 43))).apply { cornerRadius = dp(23).toFloat() }
+                    setPadding(dp(18), dp(15), dp(18), dp(15)); elevation = dp(3).toFloat()
                 }
-                stats.addView(stat(allMedia.size.toString(), "ITEMS")); stats.addView(stat(photoCount.toString(), "PHOTOS")); stats.addView(stat(videoCount.toString(), "VIDEOS"))
-                root.addView(stats)
-                val search = EditText(this).apply {
-                    hint = "Search your vault"; setHintTextColor(MUTED); setTextColor(Color.WHITE); textSize = 14f
-                    setSingleLine(true); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH; setPadding(dp(16), dp(12), dp(16), dp(12)); background = rounded(CARD, 15); setText(searchQuery)
-                }
-                root.addView(search, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
-                root.addView(row(
-                    pill("All", if (mediaFilter == "all") ACCENT else CARD) { mediaFilter = "all"; showGrid() },
-                    pill("Photos", if (mediaFilter == "photos") ACCENT else CARD) { mediaFilter = "photos"; showGrid() },
-                    pill("Videos", if (mediaFilter == "videos") ACCENT else CARD) { mediaFilter = "videos"; showGrid() }
-                ))
-                root.addView(row(
-                    pill("Newest", if (sortMode == "newest") ACCENT else CARD) { sortMode = "newest"; showGrid() },
-                    pill("Oldest", if (sortMode == "oldest") ACCENT else CARD) { sortMode = "oldest"; showGrid() },
-                    pill("A–Z", if (sortMode == "az") ACCENT else CARD) { sortMode = "az"; showGrid() }
-                ))
-                search.setOnEditorActionListener { _, _, _ -> searchQuery = search.text?.toString().orEmpty(); showGrid(); true }
-                search.addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { searchQuery = s?.toString().orEmpty() }
-                    override fun afterTextChanged(s: android.text.Editable?) {}
-                })
+                hero.addView(eyebrow("SECURE COLLECTION").apply { setTextColor(Color.rgb(201, 187, 255)) })
+                hero.addView(titleText("${allMedia.size} items protected", 23f))
+                hero.addView(smallText("$photoCount photos   •   $videoCount videos", 12f).apply { setTextColor(Color.rgb(211, 207, 230)) })
+                root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16); bottomMargin = dp(12) })
+            } else root.addView(sectionLabel("RECENT SECURITY EVENTS"))
+
+            val search = EditText(this).apply {
+                hint = "Search by filename"; setHintTextColor(MUTED); setTextColor(Color.WHITE); textSize = 14f
+                setSingleLine(true); imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                setPadding(dp(16), dp(3), dp(16), dp(3)); background = rounded(CARD, 16)
+                setText(searchQuery); compoundDrawablePadding = dp(8)
             }
+            root.addView(search, LinearLayout.LayoutParams(-1, dp(49)).apply { topMargin = dp(4); bottomMargin = dp(8) })
+            root.addView(row(
+                pill("All", if (mediaFilter == "all") ACCENT else CARD) { mediaFilter = "all"; showGrid() },
+                pill("Photos", if (mediaFilter == "photos") ACCENT else CARD) { mediaFilter = "photos"; showGrid() },
+                pill("Videos", if (mediaFilter == "videos") ACCENT else CARD) { mediaFilter = "videos"; showGrid() }
+            ))
+            if (!showLog) root.addView(row(
+                pill("Newest", if (sortMode == "newest") CARD_ALT else CARD) { sortMode = "newest"; showGrid() },
+                pill("Oldest", if (sortMode == "oldest") CARD_ALT else CARD) { sortMode = "oldest"; showGrid() },
+                pill("A–Z", if (sortMode == "az") CARD_ALT else CARD) { sortMode = "az"; showGrid() }
+            ))
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { searchQuery = s?.toString().orEmpty() }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
         }
+
         val files = (dir.listFiles()?.filter { file ->
             !file.name.endsWith(".trash") && (file.name.startsWith("LOG_") == showLog) &&
             (showLog || (mediaFilter == "all" || (mediaFilter == "videos" && file.extension == "mp4") ||
                 (mediaFilter == "photos" && file.extension != "mp4")) && file.name.contains(searchQuery, ignoreCase = true))
         } ?: emptyList()).let { list -> when (sortMode) {
-            "oldest" -> list.sortedBy { it.lastModified() }; "az" -> list.sortedBy { it.name.lowercase(Locale.ROOT) }
+            "oldest" -> list.sortedBy { it.lastModified() }
+            "az" -> list.sortedBy { it.name.lowercase(Locale.ROOT) }
             else -> list.sortedByDescending { it.lastModified() }
         } }
+
         if (files.isEmpty()) {
-            val empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = rounded(SURFACE, 24); setPadding(dp(22), dp(30), dp(22), dp(30)) }
-            empty.addView(label("◇", 42f))
-            empty.addView(label(if (showLog) "No activity yet" else "Your vault is empty", 21f))
-            empty.addView(smallText(if (showLog) "Security events will appear here." else "Import photos and videos to get started."))
-            if (!showLog) empty.addView(pill("＋  Import photos & videos", ACCENT) { picking = true; picker.launch(arrayOf("image/*", "video/*")) })
-            root.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(18); bottomMargin = dp(12) })
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = rounded(SURFACE, 24); setPadding(dp(24), dp(30), dp(24), dp(30))
+            }
+            empty.addView(TextView(this).apply {
+                text = "▧"; textSize = 43f; gravity = Gravity.CENTER; setTextColor(ACCENT)
+            })
+            empty.addView(titleText(if (showLog) "All quiet" else "Your vault is waiting", 21f).apply { gravity = Gravity.CENTER })
+            empty.addView(smallText(if (showLog) "Security events will appear here." else "Import photos and videos to create your private collection.", 13f).apply { gravity = Gravity.CENTER })
+            if (!showLog) empty.addView(pill("＋   Import photos & videos", ACCENT) {
+                picking = true; picker.launch(arrayOf("image/*", "video/*"))
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(17) })
+            root.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(13); bottomMargin = dp(10) })
         } else {
             val grid = GridView(this).apply {
-                numColumns = 3; horizontalSpacing = dp(9); verticalSpacing = dp(9); stretchMode = GridView.STRETCH_COLUMN_WIDTH
-                clipToPadding = false; setPadding(0, dp(8), 0, dp(8))
+                numColumns = 3; horizontalSpacing = dp(9); verticalSpacing = dp(11)
+                stretchMode = GridView.STRETCH_COLUMN_WIDTH; clipToPadding = false
+                setPadding(0, dp(9), 0, dp(10))
+                selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
                 adapter = object : BaseAdapter() {
                     override fun getCount() = files.size
                     override fun getItem(i: Int) = files[i]
@@ -372,19 +514,29 @@ class MainActivity : FragmentActivity() {
                         val file = files[i]
                         val selected = selectedFiles.contains(file.name)
                         val image = (old as? FrameLayout) ?: FrameLayout(context).apply {
-                            background = rounded(CARD, 16); clipToOutline = true; isClickable = true; isFocusable = true
+                            background = rounded(CARD, 18); clipToOutline = true
+                            isClickable = true; isFocusable = true; elevation = dp(2).toFloat()
                         }
                         image.removeAllViews()
-                        val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(CARD) }
-                        image.addView(photo, FrameLayout.LayoutParams(-1, dp(116)))
-                        val overlay = TextView(context).apply {
-                            text = if (selected) "✓" else if (file.extension == "mp4") "▶  VIDEO" else if (showLog) "LOG" else ""
-                            textSize = if (selected) 20f else 10f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                            gravity = if (selected) Gravity.CENTER else Gravity.BOTTOM or Gravity.START
-                            setPadding(dp(8), dp(5), dp(8), dp(7)); background = if (selected) rounded(ACCENT, 0) else android.graphics.drawable.ColorDrawable(Color.argb(125, 0, 0, 0))
+                        val photo = ImageView(context).apply {
+                            scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(CARD)
                         }
-                        image.addView(overlay, FrameLayout.LayoutParams(-1, if (selected) -1 else dp(29), if (selected) Gravity.CENTER else Gravity.BOTTOM))
-                        image.foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(45,255,255,255)), null, null)
+                        image.addView(photo, FrameLayout.LayoutParams(-1, dp(124)))
+                        val overlay = TextView(context).apply {
+                            text = if (selected) "✓" else if (file.extension == "mp4") "▶ VIDEO" else if (showLog) "SECURITY" else ""
+                            textSize = if (selected) 20f else 9f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            gravity = if (selected) Gravity.CENTER else Gravity.BOTTOM or Gravity.START
+                            setPadding(dp(8), dp(5), dp(8), dp(8))
+                            background = if (selected) rounded(ACCENT, 0) else android.graphics.drawable.GradientDrawable(
+                                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                                intArrayOf(Color.TRANSPARENT, Color.argb(185, 0, 0, 0)))
+                        }
+                        image.addView(overlay, FrameLayout.LayoutParams(-1, if (selected) -1 else dp(32),
+                            if (selected) Gravity.CENTER else Gravity.BOTTOM))
+                        image.foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(42,255,255,255)), null, null)
+                        image.tag = file.name
                         io.execute {
                             val bytes = ByteArrayOutputStream()
                             if (runCatching { decrypt(File(thumbs, file.name), bytes) }.isSuccess) {
@@ -392,8 +544,13 @@ class MainActivity : FragmentActivity() {
                                 runOnUiThread { if (image.tag == file.name) photo.setImageBitmap(bitmap) }
                             }
                         }
-                        image.tag = file.name
-                        image.setOnClickListener { if (selectionMode) { if (!selectedFiles.add(file.name)) selectedFiles.remove(file.name); if (selectedFiles.isEmpty()) selectionMode = false; showGrid() } else open(file) }
+                        image.setOnClickListener {
+                            if (selectionMode) {
+                                if (!selectedFiles.add(file.name)) selectedFiles.remove(file.name)
+                                if (selectedFiles.isEmpty()) selectionMode = false
+                                showGrid()
+                            } else open(file)
+                        }
                         image.setOnLongClickListener { selectionMode = true; selectedFiles.add(file.name); showGrid(); true }
                         return image
                     }
@@ -401,14 +558,16 @@ class MainActivity : FragmentActivity() {
             }
             root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        if (!showLog && !selectionMode) root.addView(pill("＋  Import photos & videos", ACCENT) { picking = true; picker.launch(arrayOf("image/*", "video/*")) })
-        if (selectionMode && selectedFiles.isNotEmpty()) root.addView(row(
-            pill("Export selected", ACCENT) { exportSelected() },
-            pill("Cancel", CARD) { selectedFiles.clear(); selectionMode = false; showGrid() }
-        ))
-        root.alpha = 0f
-        setContentView(root)
-        root.animate().alpha(1f).setDuration(180).start()
+        if (!showLog && !selectionMode) {
+            root.addView(pill("＋   Import photos & videos", ACCENT) {
+                picking = true; picker.launch(arrayOf("image/*", "video/*"))
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8); bottomMargin = dp(8) })
+            root.addView(bottomNav("vault"))
+        } else if (!selectionMode) root.addView(bottomNav("activity"))
+        else root.addView(row(pill("Cancel selection", CARD) {
+            selectedFiles.clear(); selectionMode = false; showGrid()
+        }))
+        addScreenFade(root)
     }
 
     private fun deleteSelected() {
@@ -423,40 +582,35 @@ class MainActivity : FragmentActivity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun exportSelected() {
-        val names = selectedFiles.filter { File(dir, it).isFile }
-        if (names.isEmpty()) return
-        AlertDialog.Builder(this).setMessage("Create a ZIP containing ${names.size} selected files? Exported media will be unencrypted outside the vault.")
-            .setPositiveButton("Export ZIP") { _, _ ->
-                pendingExportNames = names.toList()
-                picking = true
-                zipSaver.launch("vault-export-${System.currentTimeMillis()}.zip")
-                selectedFiles.clear(); selectionMode = false; showGrid()
-            }.setNegativeButton("Cancel", null).show()
-    }
 
     private fun showSettings() {
-        val root = page()
-        root.addView(label("Settings", 26f))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(BG)
+            setPadding(dp(20), dp(18), dp(20), dp(12))
+        }
+        root.addView(screenHeader("PREFERENCES", "Settings", "Make your vault feel right for you."))
+        val security = card()
+        security.addView(eyebrow("AUTHENTICATION"))
         val bio = Switch(this).apply {
-            text = "Enable biometric unlock"
-            setTextColor(Color.WHITE)
+            text = "Biometric unlock"; textSize = 15f; setTextColor(Color.WHITE)
             isChecked = prefs.getBoolean("biometric_enabled", false)
             setOnCheckedChangeListener { _, checked ->
                 if (checked && androidx.biometric.BiometricManager.from(this@MainActivity).canAuthenticate(
                         androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
                     androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
-                    isChecked = false
-                    toast("No supported biometric or device credential is enrolled")
+                    isChecked = false; toast("No supported biometric or device credential is enrolled")
                 } else prefs.edit().putBoolean("biometric_enabled", checked).apply()
             }
         }
-        root.addView(bio)
-        root.addView(label("Auto-lock", 18f))
+        security.addView(bio)
+        security.addView(View(this).apply { setBackgroundColor(CARD_ALT) }, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) })
+        security.addView(sectionLabel("Auto-lock timeout"))
         val values = listOf("Immediately", "30 seconds", "1 minute", "5 minutes", "10 minutes")
         val millis = listOf(0L, 30_000L, 60_000L, 300_000L, 600_000L)
         val spinner = Spinner(this)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, values)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, values).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
         spinner.setSelection(millis.indexOf(prefs.getLong("auto_lock_ms", 0L)).coerceAtLeast(0))
         spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
@@ -464,48 +618,69 @@ class MainActivity : FragmentActivity() {
                 prefs.edit().putLong("auto_lock_ms", millis[position]).apply()
             }
         }
-        root.addView(spinner)
-        root.addView(label("Security", 18f))
-        root.addView(label("PIN fallback remains enabled. Existing AES-CBC files and the Keystore-wrapped data key are unchanged.", 13f))
-        root.addView(pill("Back to vault", ACCENT) { showGrid() })
-        root.alpha = 0f
-        setContentView(root)
-        root.animate().alpha(1f).setDuration(180).start()
+        security.addView(spinner)
+        root.addView(security)
+        val privacy = card().apply {
+            addView(eyebrow("PRIVACY"))
+            addView(titleText("Your files stay encrypted", 17f))
+            addView(smallText("PIN authentication and the existing Android Keystore-protected AES key remain in place."))
+        }
+        root.addView(privacy, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(13) })
+        root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+        root.addView(bottomNav("settings"))
+        addScreenFade(root)
     }
 
     private fun showTrash() {
-        val root = page()
-        root.addView(label("Trash", 26f))
-        val trashed = dir.listFiles()?.filter { it.name.endsWith(".trash") } ?: emptyList()
-        if (trashed.isEmpty()) root.addView(label("Trash is empty", 16f))
-        trashed.forEach { item ->
-            root.addView(row(
-                label(item.nameWithoutExtension, 12f),
-                pill("Restore", ACCENT) {
-                    val restored = File(dir, item.name.removeSuffix(".trash"))
-                    if (item.renameTo(restored)) {
-                        File(thumbs, item.name).renameTo(File(thumbs, restored.name))
-                        showTrash()
-                    } else toast("Restore failed")
-                },
-                pill("Delete", Color.rgb(180, 55, 55)) {
-                    AlertDialog.Builder(this).setMessage("Permanently delete this item?")
-                        .setPositiveButton("Delete") { _, _ ->
-                            item.delete(); File(thumbs, item.name).delete(); showTrash()
-                        }.setNegativeButton("Cancel", null).show()
-                }))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(BG)
+            setPadding(dp(20), dp(18), dp(20), dp(12))
         }
-        root.addView(pill("Clear trash", Color.rgb(180, 55, 55)) {
-            AlertDialog.Builder(this).setMessage("Permanently delete all trashed items?")
-                .setPositiveButton("Delete all") { _, _ ->
-                    trashed.forEach { it.delete(); File(thumbs, it.name).delete() }
-                    showTrash()
-                }.setNegativeButton("Cancel", null).show()
-        })
-        root.addView(pill("Back", CARD) { showGrid() })
-        root.alpha = 0f
-        setContentView(root)
-        root.animate().alpha(1f).setDuration(180).start()
+        root.addView(screenHeader("RECENTLY DELETED", "Trash", "Restore items or permanently remove them."))
+        val trashed = dir.listFiles()?.filter { it.name.endsWith(".trash") } ?: emptyList()
+        if (trashed.isEmpty()) {
+            val empty = card().apply {
+                gravity = Gravity.CENTER
+                addView(titleText("Trash is empty", 20f).apply { gravity = Gravity.CENTER })
+                addView(smallText("Items you delete from your vault will appear here.", 13f).apply { gravity = Gravity.CENTER })
+            }
+            root.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            root.addView(smallText("${trashed.size} items in Trash", 13f))
+            trashed.forEach { item ->
+                val entry = card().apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(titleText(item.name.removeSuffix(".trash"), 14f))
+                    addView(smallText("Deleted item • ${item.length() / 1024} KB"))
+                    addView(row(
+                        pill("Restore", ACCENT) {
+                            val restored = File(dir, item.name.removeSuffix(".trash"))
+                            if (item.renameTo(restored)) {
+                                File(thumbs, item.name).renameTo(File(thumbs, restored.name))
+                                showTrash()
+                            } else toast("Restore failed")
+                        },
+                        pill("Delete forever", Color.rgb(155, 52, 70)) {
+                            AlertDialog.Builder(this).setMessage("Permanently delete this item?")
+                                .setPositiveButton("Delete") { _, _ ->
+                                    item.delete(); File(thumbs, item.name).delete(); showTrash()
+                                }.setNegativeButton("Cancel", null).show()
+                        }
+                    ))
+                }
+                root.addView(entry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
+            }
+            root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+            root.addView(pill("Empty trash permanently", Color.rgb(155, 52, 70)) {
+                AlertDialog.Builder(this).setMessage("Permanently delete all items in Trash?")
+                    .setPositiveButton("Delete all") { _, _ ->
+                        trashed.forEach { it.delete(); File(thumbs, it.name).delete() }
+                        showTrash()
+                    }.setNegativeButton("Cancel", null).show()
+            }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        }
+        root.addView(bottomNav("trash"))
+        addScreenFade(root)
     }
 
     private fun open(file: File) {
@@ -523,36 +698,51 @@ class MainActivity : FragmentActivity() {
 
     private fun show(file: File, temp: File) {
         viewing = true
-        val media: View = if (file.extension == "mp4") VideoView(this).apply {
+        val isVideo = file.extension == "mp4"
+        val media: View = if (isVideo) VideoView(this).apply {
             val controls = MediaController(context)
-            controls.setAnchorView(this)
-            setMediaController(controls)
-            setVideoPath(temp.path)
-            setOnPreparedListener { start() }
+            controls.setAnchorView(this); setMediaController(controls)
+            setVideoPath(temp.path); setOnPreparedListener { start() }
         } else ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
             runCatching {
                 setImageBitmap(ImageDecoder.decodeBitmap(ImageDecoder.createSource(temp)) { d, info, _ ->
                     d.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 2048))
                 })
             }
         }
-        val frame = FrameLayout(this).apply { addView(media, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)) }
-        val root = page()
-        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(pill("‹  Back", CARD) { showGrid() }, LinearLayout.LayoutParams(-2, dp(46)))
+            addView(TextView(this@MainActivity).apply {
+                text = if (isVideo) "VIDEO" else "PHOTO"; textSize = 10f; letterSpacing = .18f
+                setTextColor(ACCENT); gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        root.addView(header)
+        root.addView(FrameLayout(this).apply {
+            background = ColorDrawable(Color.BLACK)
+            addView(media, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
+        root.addView(titleText(file.name, 15f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+        root.addView(smallText(if (isVideo) "Encrypted video • playback controls available" else "Encrypted photo • private viewer"))
         root.addView(row(
-            pill("Back", CARD) { showGrid() },
             pill("Export", ACCENT) { exporting = file; picking = true; saver.launch(file.name) },
-            pill("Delete", Color.rgb(200, 60, 60)) {
+            pill("Move to Trash", Color.rgb(155, 52, 70)) {
                 AlertDialog.Builder(this).setMessage("Move this item to Trash?")
                     .setPositiveButton("Move to Trash") { _, _ ->
                         val moved = file.renameTo(File(dir, file.name + ".trash"))
                         if (moved) File(thumbs, file.name).renameTo(File(thumbs, file.name + ".trash"))
                         else toast("Could not move item to Trash")
                         showGrid()
-                    }
-                    .setNegativeButton("Cancel", null).show()
-            }))
-        setContentView(root)
+                    }.setNegativeButton("Cancel", null).show()
+            }
+        ))
+        addScreenFade(root)
     }
 
     private fun thumbnail(uri: Uri, video: Boolean, name: String) {
@@ -679,7 +869,7 @@ class MainActivity : FragmentActivity() {
         CipherOutputStream(target, cipher).use { input.copyTo(it, 65536) }
     }
 
-    // Writes one decrypted stream without closing the caller-owned output (used by ZIP entries).
+
     private fun decryptTo(file: File, target: OutputStream) = file.inputStream().use { input ->
         val iv = ByteArray(16).also { DataInputStream(input).readFully(it) }
         val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding").apply { init(Cipher.DECRYPT_MODE, dataKey, IvParameterSpec(iv)) }
