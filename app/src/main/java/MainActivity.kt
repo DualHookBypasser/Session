@@ -20,6 +20,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.media.PlaybackParams
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
@@ -69,6 +72,9 @@ class MainActivity : FragmentActivity() {
     private var selectionMode = false
     private var backgroundAt = 0L
     private val biometricExecutor by lazy { ContextCompat.getMainExecutor(this) }
+    private var videoSpeed = 1.0f
+    private var videoResizeMode = "fit"
+    private var videoFullScreen = false
 
     private val permission = registerForActivityResult(RequestPermission()) { if (it) startCamera() }
     private val remover = registerForActivityResult(StartIntentSenderForResult()) { picking = false }
@@ -603,6 +609,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         security.addView(bio)
+        security.addView(smallText("Use your enrolled fingerprint to unlock. Your PIN always remains available as a fallback.", 12f))
         security.addView(View(this).apply { setBackgroundColor(CARD_ALT) }, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) })
         security.addView(sectionLabel("Auto-lock timeout"))
         val values = listOf("Immediately", "30 seconds", "1 minute", "5 minutes", "10 minutes")
@@ -672,7 +679,7 @@ class MainActivity : FragmentActivity() {
             }
             root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
             root.addView(pill("Empty trash permanently", Color.rgb(155, 52, 70)) {
-                AlertDialog.Builder(this).setMessage("Permanently delete all items in Trash?")
+                AlertDialog.Builder(this@MainActivity).setMessage("Permanently delete all items in Trash?")
                     .setPositiveButton("Delete all") { _, _ ->
                         trashed.forEach { it.delete(); File(thumbs, it.name).delete() }
                         showTrash()
@@ -698,51 +705,199 @@ class MainActivity : FragmentActivity() {
 
     private fun show(file: File, temp: File) {
         viewing = true
-        val isVideo = file.extension == "mp4"
-        val media: View = if (isVideo) VideoView(this).apply {
-            val controls = MediaController(context)
-            controls.setAnchorView(this); setMediaController(controls)
-            setVideoPath(temp.path); setOnPreparedListener { start() }
-        } else ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            runCatching {
-                setImageBitmap(ImageDecoder.decodeBitmap(ImageDecoder.createSource(temp)) { d, info, _ ->
-                    d.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 2048))
-                })
-            }
-        }
+        videoFullScreen = false
+        val isVideo = file.extension.equals("mp4", true) || file.extension.equals("mkv", true) || file.extension.equals("webm", true) || file.extension.equals("3gp", true)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(pill("‹  Back", CARD) { showGrid() }, LinearLayout.LayoutParams(-2, dp(46)))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("‹  Back", CARD) { exitViewer() }, LinearLayout.LayoutParams(-2, dp(44)))
             addView(TextView(this@MainActivity).apply {
-                text = if (isVideo) "VIDEO" else "PHOTO"; textSize = 10f; letterSpacing = .18f
-                setTextColor(ACCENT); gravity = Gravity.CENTER
+                text = if (isVideo) "VIDEO PLAYER" else "PHOTO VIEWER"
+                textSize = 10f; letterSpacing = .16f; gravity = Gravity.CENTER
+                setTextColor(ACCENT)
             }, LinearLayout.LayoutParams(0, -1, 1f))
         }
         root.addView(header)
-        root.addView(FrameLayout(this).apply {
-            background = ColorDrawable(Color.BLACK)
-            addView(media, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
-        root.addView(titleText(file.name, 15f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
-        root.addView(smallText(if (isVideo) "Encrypted video • playback controls available" else "Encrypted photo • private viewer"))
+        val stage = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        var videoView: VideoView? = null
+        var preparedPlayer: android.media.MediaPlayer? = null
+        var photoView: ImageView? = null
+        if (isVideo) {
+            videoView = VideoView(this).apply {
+                setVideoPath(temp.absolutePath)
+                setOnPreparedListener { player ->
+                    preparedPlayer = player
+                    player.isLooping = false
+                    if (Build.VERSION.SDK_INT >= 23) player.playbackParams = PlaybackParams().setSpeed(videoSpeed)
+                    start()
+                    applyVideoResize(this, stage, player.videoWidth, player.videoHeight)
+                }
+                setOnCompletionListener { toast("Playback finished") }
+            }
+            stage.addView(videoView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            val controller = MediaController(this)
+            controller.setAnchorView(videoView)
+            videoView.setMediaController(controller)
+        } else {
+            val image = object : ImageView(this) {
+                private val matrixValues = FloatArray(9)
+                private var lastX = 0f
+                private var lastY = 0f
+                private var dragging = false
+                private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    override fun onScale(detector: ScaleGestureDetector): Boolean {
+                        val values = FloatArray(9)
+                        imageMatrix.getValues(values)
+                        val current = values[Matrix.MSCALE_X]
+                        val factor = detector.scaleFactor.coerceIn(0.75f, 1.25f)
+                        val target = (current * factor).coerceIn(1f, 6f)
+                        imageMatrix.postScale(target / current, target / current, detector.focusX, detector.focusY)
+                        return true
+                    }
+                })
+                init { scaleType = ImageView.ScaleType.MATRIX }
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    scaleDetector.onTouchEvent(event)
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { lastX = event.x; lastY = event.y; dragging = true }
+                        MotionEvent.ACTION_MOVE -> if (dragging && !scaleDetector.isInProgress && event.pointerCount == 1) {
+                            imageMatrix.postTranslate(event.x - lastX, event.y - lastY)
+                            lastX = event.x; lastY = event.y
+                            invalidate()
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+                    }
+                    return true
+                }
+            }
+            photoView = image
+            runCatching {
+                val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(temp)) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 4096))
+                    }
+                } else BitmapFactory.decodeFile(temp.absolutePath)
+                image.setImageBitmap(bitmap)
+                image.post {
+                    val drawable = image.drawable ?: return@post
+                    val fit = Matrix()
+                    val scale = minOf(image.width.toFloat() / drawable.intrinsicWidth, image.height.toFloat() / drawable.intrinsicHeight)
+                    val dx = (image.width - drawable.intrinsicWidth * scale) / 2f
+                    val dy = (image.height - drawable.intrinsicHeight * scale) / 2f
+                    fit.setScale(scale, scale)
+                    fit.postTranslate(dx, dy)
+                    image.imageMatrix = fit
+                }
+            }.onFailure { toast("Could not decode image") }
+            stage.addView(image, FrameLayout.LayoutParams(-1, -1))
+        }
+        root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8); bottomMargin = dp(8) })
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (isVideo) {
+            controls.addView(smallText("PLAYBACK SPEED", 10f))
+            controls.addView(row(
+                pill("0.5×", if (videoSpeed == .5f) ACCENT else CARD) { setVideoSpeed(.5f, preparedPlayer) },
+                pill("1×", if (videoSpeed == 1f) ACCENT else CARD) { setVideoSpeed(1f, preparedPlayer) },
+                pill("1.25×", if (videoSpeed == 1.25f) ACCENT else CARD) { setVideoSpeed(1.25f, preparedPlayer) },
+                pill("1.5×", if (videoSpeed == 1.5f) ACCENT else CARD) { setVideoSpeed(1.5f, preparedPlayer) },
+                pill("2×", if (videoSpeed == 2f) ACCENT else CARD) { setVideoSpeed(2f, preparedPlayer) }
+            ))
+            controls.addView(smallText("SCREEN SIZE", 10f))
+            controls.addView(row(
+                pill("Fit", if (videoResizeMode == "fit") ACCENT else CARD) { videoResizeMode = "fit"; videoView?.let { v -> preparedPlayer?.let { applyVideoResize(v, stage, it.videoWidth, it.videoHeight) } } },
+                pill("Fill", if (videoResizeMode == "fill") ACCENT else CARD) { videoResizeMode = "fill"; videoView?.let { v -> preparedPlayer?.let { applyVideoResize(v, stage, it.videoWidth, it.videoHeight) } } },
+                pill("Stretch", if (videoResizeMode == "stretch") ACCENT else CARD) { videoResizeMode = "stretch"; videoView?.let { v -> preparedPlayer?.let { applyVideoResize(v, stage, it.videoWidth, it.videoHeight) } } },
+                pill(if (videoFullScreen) "Exit full" else "Full screen", CARD_ALT) {
+                    videoFullScreen = !videoFullScreen
+                    header.visibility = if (videoFullScreen) View.GONE else View.VISIBLE
+                    controls.visibility = if (videoFullScreen) View.GONE else View.VISIBLE
+                    root.setPadding(if (videoFullScreen) 0 else dp(14), if (videoFullScreen) 0 else dp(10), if (videoFullScreen) 0 else dp(14), if (videoFullScreen) 0 else dp(10))
+                    window.decorView.systemUiVisibility = if (videoFullScreen) (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY) else View.SYSTEM_UI_FLAG_VISIBLE
+                    stage.post { preparedPlayer?.let { player -> videoView?.let { applyVideoResize(it, stage, player.videoWidth, player.videoHeight) } } }
+                }
+            ))
+        } else {
+            controls.addView(smallText("Pinch to zoom • Drag to move • Double-tap not required", 12f))
+            controls.addView(pill("Reset zoom", CARD_ALT) {
+                photoView?.let { image ->
+                    val d = image.drawable
+                    if (d != null) {
+                        val m = Matrix()
+                        val scale = minOf(image.width.toFloat() / d.intrinsicWidth, image.height.toFloat() / d.intrinsicHeight)
+                        m.setScale(scale, scale)
+                        m.postTranslate((image.width - d.intrinsicWidth * scale) / 2f, (image.height - d.intrinsicHeight * scale) / 2f)
+                        image.imageMatrix = m
+                    }
+                }
+            })
+        }
+        root.addView(controls)
+        root.addView(titleText(file.name, 13f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
         root.addView(row(
             pill("Export", ACCENT) { exporting = file; picking = true; saver.launch(file.name) },
             pill("Move to Trash", Color.rgb(155, 52, 70)) {
-                AlertDialog.Builder(this).setMessage("Move this item to Trash?")
+                AlertDialog.Builder(this@MainActivity).setMessage("Move this item to Trash?")
                     .setPositiveButton("Move to Trash") { _, _ ->
                         val moved = file.renameTo(File(dir, file.name + ".trash"))
                         if (moved) File(thumbs, file.name).renameTo(File(thumbs, file.name + ".trash"))
                         else toast("Could not move item to Trash")
-                        showGrid()
+                        exitViewer()
                     }.setNegativeButton("Cancel", null).show()
             }
         ))
         addScreenFade(root)
+    }
+
+    private fun setVideoSpeed(speed: Float, player: android.media.MediaPlayer?) {
+        videoSpeed = speed
+        if (Build.VERSION.SDK_INT >= 23) runCatching {
+            player?.playbackParams = PlaybackParams().setSpeed(speed)
+        }.onFailure { toast("Playback speed is not supported by this video") }
+        showCurrentViewerAgain()
+    }
+
+    private fun showCurrentViewerAgain() {
+        // Speed is applied to the active player; controls remain visible without reopening or decrypting media.
+        val root = window.decorView.findViewById<View>(android.R.id.content)
+        root.invalidate()
+    }
+
+    private fun applyVideoResize(video: VideoView, stage: FrameLayout, width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || stage.width <= 0 || stage.height <= 0) return
+        val videoRatio = width.toFloat() / height
+        val stageRatio = stage.width.toFloat() / stage.height
+        video.scaleX = 1f
+        video.scaleY = 1f
+        when (videoResizeMode) {
+            "stretch" -> {
+                video.scaleX = stageRatio / videoRatio
+                video.scaleY = 1f
+            }
+            "fill" -> {
+                val scale = maxOf(stage.width.toFloat() / width, stage.height.toFloat() / height) /
+                    minOf(stage.width.toFloat() / width, stage.height.toFloat() / height)
+                video.scaleX = scale
+                video.scaleY = scale
+            }
+            else -> Unit // VideoView's native aspect-ratio measurement provides Fit mode.
+        }
+    }
+
+    private fun exitViewer() {
+        videoFullScreen = false
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        viewing = false
+        clearTemps()
+        showGrid()
     }
 
     private fun thumbnail(uri: Uri, video: Boolean, name: String) {

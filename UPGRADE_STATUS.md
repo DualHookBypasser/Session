@@ -1,23 +1,18 @@
-# Vault V2 — Premium Interface Revision
+# Vault V2 — Premium UI and Media Controls Update
 
-## UI work in this revision
-- Redesigned PIN entry screen with a premium dark visual system and animated PIN dots.
-- Redesigned vault home with a collection summary card, search, filters, sort controls, empty state, and bottom navigation.
-- Redesigned activity, settings, trash, and media viewer screens.
-- Added reusable typography, surface cards, button ripple feedback, and screen transitions.
-- No new runtime dependencies.
+## Added in this revision
+- Fingerprint setting in Settings with biometric availability checks and clear PIN fallback guidance. Existing BiometricPrompt unlock path is retained.
+- Photo viewer supports pinch zoom, pan, and reset zoom; image decoding remains downsampled for large images.
+- Video viewer adds 0.5x, 1x, 1.25x, 1.5x, and 2x playback speed controls on supported Android versions.
+- Video sizing controls: Fit, Fill/crop, Stretch, and immersive Full screen toggle.
+- Trash remains accessible from bottom navigation with restore, per-item permanent deletion, and empty-trash confirmation.
 
-## Export behavior
-- Preserved the existing per-item Android Storage Access Framework `CreateDocument("*/*")` export flow.
-- The media viewer's Export action still opens Android's Save As document picker.
-- The encrypted source file is decrypted directly into the selected destination stream.
-- No ZIP export code or ZIP export action is included.
+## Export and encryption
+- Original per-item Android Save As (`CreateDocument`) export is preserved. It decrypts the selected encrypted item directly into the chosen output stream.
+- No ZIP export flow was added.
+- PIN hashing, AES-CBC media format, Android Keystore wrapping, encrypted thumbnails, and intruder selfie capture were not intentionally changed.
+- Existing encrypted files are not rewritten or migrated.
 
-## Security and compatibility
-- Existing PIN hashing, AES-CBC media format, Android Keystore key wrapping, encrypted thumbnail storage, and intruder-selfie logging were not changed by this UI revision.
-- Existing media files are not migrated or rewritten.
-- Existing application ID and signing configuration are retained.
-
-## Verification
-- Source-level checks confirm the original Save As export callback is retained and ZIP export code is absent.
-- A Gradle build and device UI test have not been run in this environment.
+## Verification status
+- Source-level export flow retained.
+- Gradle build and on-device testing still required. In particular, verify video resizing on multiple aspect ratios and playback speed on the target device.
