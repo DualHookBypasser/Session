@@ -244,7 +244,7 @@ class MainActivity : FragmentActivity() {
                     setTextColor(if (selected) Color.WHITE else MUTED)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 })
-                setOnClickListener(action)
+                setOnClickListener { action() }
             }
             bar.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(dp(3), 0, dp(3), 0)
@@ -661,7 +661,7 @@ class MainActivity : FragmentActivity() {
                             } else toast("Restore failed")
                         },
                         pill("Delete forever", Color.rgb(155, 52, 70)) {
-                            AlertDialog.Builder(this).setMessage("Permanently delete this item?")
+                            AlertDialog.Builder(this@MainActivity).setMessage("Permanently delete this item?")
                                 .setPositiveButton("Delete") { _, _ ->
                                     item.delete(); File(thumbs, item.name).delete(); showTrash()
                                 }.setNegativeButton("Cancel", null).show()
